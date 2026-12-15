@@ -57,7 +57,7 @@ export type WorkerClientInitOptions = {
   /** Backend WebSocket URL to configure inside the worker (optional) */
   backendWsUrl?: string;
   /**
-   * Enable WebMCP API registration via `navigator.modelContext`.
+   * Enable WebMCP API registration via `document.modelContext`.
    * When `true` (default) and the browser supports the WebMCP spec, tools will be
    * registered both in the worker transport AND via the browser API.
    * Set to `false` to explicitly disable WebMCP registration.
@@ -92,7 +92,7 @@ export class WorkerClient {
   // Tool registry for managing tool lifecycle
   private toolRegistry = new ToolRegistry();
 
-  // WebMCP adapter for browser-level tool registration via navigator.modelContext
+  // WebMCP adapter for browser-level tool registration via document.modelContext
   private webMcpAdapter = new WebMcpAdapter();
 
   // Tab tracking for multi-tab support
@@ -234,7 +234,7 @@ export class WorkerClient {
       `[WorkerClient] Page unloading, cleaning up ${toolNames.length} tool(s)`,
     );
 
-    // Cleanup all WebMCP registrations (synchronous per spec)
+    // Cleanup all WebMCP registrations (aborts each tool's signal)
     this.webMcpAdapter.clearAll();
 
     // Unregister each tool properly (respecting refCount)
@@ -299,7 +299,7 @@ export class WorkerClient {
     // Log WebMCP status (auto-enabled by default)
     if (this.webMcpAdapter.isAvailable()) {
       logger.log(
-        '[WorkerClient] WebMCP: auto-enabled (navigator.modelContext detected)',
+        '[WorkerClient] WebMCP: auto-enabled (WebMCP API detected)',
       );
     }
 
@@ -1229,7 +1229,7 @@ export class WorkerClient {
   // --------------------------------------------------------------------------
 
   /**
-   * Check if the browser supports the WebMCP API (`navigator.modelContext`).
+   * Check if the browser supports the WebMCP API (`document.modelContext`).
    */
   public static isWebMcpSupported(): boolean {
     return WebMcpAdapter.isSupported();
@@ -1245,7 +1245,7 @@ export class WorkerClient {
   /**
    * Enable or disable WebMCP registration at runtime.
    * When enabled and the browser supports it, newly registered tools will also
-   * be advertised via `navigator.modelContext`. Existing tools are synced immediately.
+   * be advertised via `document.modelContext`. Existing tools are synced immediately.
    */
   public setWebMcpEnabled(enabled: boolean): void {
     this.webMcpAdapter.setEnabled(enabled);

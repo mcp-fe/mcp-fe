@@ -20,7 +20,7 @@ useMCPTool({
   }),
 });
 // ✅ Available to remote agents via MCP proxy
-// ✅ Available to browser's agent via navigator.modelContext (if supported)
+// ✅ Available to browser's agent via document.modelContext (if supported)
 ```
 
 > 🌐 **[Try the Live Demo](https://demo.mcp-fe.ai)** — no setup required &nbsp;·&nbsp; 🎬 **[Watch demo](https://www.youtube.com/watch?v=FwEWE4QSdNk)** &nbsp;·&nbsp; 🌍 **[mcp-fe.ai](https://mcp-fe.ai)** &nbsp;·&nbsp; 📦 `pnpm add @mcp-fe/mcp-worker`
@@ -41,7 +41,7 @@ MCP-FE exposes the **browser runtime** as a first-class MCP Server so that conte
 
 - **Guided complex workflows** — in tax forms, insurance claims, or ERP systems, users often get lost in deep menus and multi-step flows. The agent knows exactly which step they're on, what's already filled, and what's missing — and can navigate or configure the UI on their behalf instead of pointing them to documentation.
 
-- **Ready for the browser AI era** — as AI browser extensions and built-in browser agents become mainstream, apps with MCP-FE are already compatible. Via the WebMCP adapter, the browser's native agent gets structured semantic tools through `navigator.modelContext` instead of scraping the DOM. One `registerTool()` call covers both today's remote agents and tomorrow's browser-native ones.
+- **Ready for the browser AI era** — as AI browser extensions and built-in browser agents become mainstream, apps with MCP-FE are already compatible. Via the WebMCP adapter, the browser's native agent gets structured semantic tools through `document.modelContext` instead of scraping the DOM. One `registerTool()` call covers both today's remote agents and tomorrow's browser-native ones.
 
 ---
 
@@ -156,7 +156,7 @@ The MCP worker **never sends context proactively to the backend**. Context is sh
 
 ## WebMCP — Native Browser Integration
 
-MCP-FE includes built-in support for the [**WebMCP specification**](https://webmachinelearning.github.io/webmcp/) (`navigator.modelContext`), an emerging W3C standard that allows web pages to register MCP tools directly with the browser. This means your tools are discoverable not only by remote AI agents (via the proxy), but also by **browser-native agents**, **extensions**, and **assistive technologies**.
+MCP-FE includes built-in support for the [**WebMCP specification**](https://webmachinelearning.github.io/webmcp/) (`document.modelContext`), an emerging W3C standard that allows web pages to register MCP tools directly with the browser. This means your tools are discoverable not only by remote AI agents (via the proxy), but also by **browser-native agents**, **extensions**, and **assistive technologies**.
 
 ### How it fits together
 
@@ -165,15 +165,15 @@ Your App ──→ workerClient.registerTool('my-tool', ...)
                 │
                 ├── ① Worker transport ──→ Proxy ──→ Remote AI agents (Claude, Cursor, ...)
                 │
-                └── ② WebMCP adapter ──→ navigator.modelContext.registerTool()
+                └── ② WebMCP adapter ──→ document.modelContext.registerTool()
                                               └──→ Browser's built-in agent / extensions
 ```
 
-**One `registerTool()` call → two delivery channels.** Your tool handlers are written once and automatically served to both remote agents (via WebSocket + MCP proxy) and the browser's native agent system (via `navigator.modelContext`).
+**One `registerTool()` call → two delivery channels.** Your tool handlers are written once and automatically served to both remote agents (via WebSocket + MCP proxy) and the browser's native agent system (via `document.modelContext`).
 
 ### Enabled by default
 
-WebMCP is **auto-detected** — if the browser supports `navigator.modelContext`, tools are registered there automatically. No configuration needed:
+WebMCP is **auto-detected** — if the browser supports `document.modelContext`, tools are registered there automatically. No configuration needed:
 
 ```ts
 // This single call registers the tool in BOTH systems:
@@ -186,7 +186,7 @@ await workerClient.registerTool(
   }),
 );
 // ✅ Available to remote agents via MCP proxy
-// ✅ Available to browser's agent via navigator.modelContext (if supported)
+// ✅ Available to browser's agent via document.modelContext (if supported)
 ```
 
 To explicitly disable WebMCP:
@@ -203,7 +203,7 @@ await workerClient.init({
 | Channel            | Agent type                                           | Transport                             | Requires proxy? |
 |--------------------|------------------------------------------------------|---------------------------------------|-----------------|
 | **Worker + Proxy** | Remote AI agents (Claude, Cursor, etc.)              | WebSocket → HTTP/SSE                  | Yes             |
-| **WebMCP**         | Browser's built-in agent, extensions, assistive tech | `navigator.modelContext` (in-process) | No              |
+| **WebMCP**         | Browser's built-in agent, extensions, assistive tech | `document.modelContext` (in-process) | No              |
 
 With WebMCP support, your frontend tools work even **without** a running proxy — the browser agent can invoke them directly. And when the proxy *is* running, remote agents get access too. Both channels coexist seamlessly.
 
@@ -285,7 +285,7 @@ graph TD
   Worker <-->|Persistence| DB
   Hooks <-->|Direct Access| State
   Hooks -->|Auto - register| WebMCP
-  WebMCP <-->|navigator . modelContext| BrowserAgent
+  WebMCP <-->|document . modelContext| BrowserAgent
   style Agent fill: #f9f, stroke: #333, stroke-width: 2px
   style BrowserAgent fill: #f9f, stroke: #333, stroke-width: 2px
   style Worker fill: #bbf, stroke: #333, stroke-width: 2px

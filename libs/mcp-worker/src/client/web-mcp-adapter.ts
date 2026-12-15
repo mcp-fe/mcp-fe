@@ -2,9 +2,11 @@
  * WebMcpAdapter — bridge between WorkerClient's tool system and the WebMCP API.
  *
  * Responsibilities:
- * - Feature-detect `navigator.modelContext` availability
+ * - Feature-detect `document.modelContext` (falling back to the legacy
+ *   `navigator.modelContext` exposed by older polyfills)
  * - Map internal ToolDefinition + ToolHandler to the ModelContextTool format
- * - Track which tools have been registered via WebMCP for cleanup
+ * - Track which tools have been registered via WebMCP, each with its own
+ *   AbortController used to unregister it
  * - Provide register / unregister / cleanup that are safe no-ops when API is absent
  *
  * Design principles:
@@ -13,8 +15,11 @@
  * - Enabled by default — auto-detects browser support. Can be explicitly disabled.
  * - All public methods are safe to call even when the API is unavailable —
  *   they silently return without throwing.
- * - The WebMCP API (§5.2) is synchronous: registerTool() and unregisterTool()
- *   return `undefined`. The adapter wraps them in try/catch for safety.
+ * - The WebMCP API has no unregisterTool()/clearContext(): a tool is unregistered
+ *   by aborting the `signal` passed to `registerTool(tool, { signal })`.
+ *   registerTool() returns a Promise that rejects on invalid or duplicate tools
+ *   (older implementations return `undefined` and throw synchronously); both
+ *   are handled and logged.
  *
  * @see https://webmachinelearning.github.io/webmcp/
  */
@@ -24,13 +29,17 @@ import type { ToolDefinition } from '../shared/types';
 import type { ToolHandler, ToolOptions } from './tool-registry';
 import type {
   ModelContext,
+  ModelContextRegisterToolOptions,
   ModelContextTool,
   WebMcpToolAnnotations,
 } from './web-mcp-types';
 
 export class WebMcpAdapter {
-  /** Tracks names of tools currently registered via WebMCP API */
-  private registeredTools = new Set<string>();
+  /**
+   * Tracks tools currently registered via WebMCP API, keyed by name.
+   * Aborting a tool's controller unregisters it.
+   */
+  private registeredTools = new Map<string, AbortController>();
 
   /** Whether the adapter is enabled (enabled by default — auto-detects browser support) */
   private enabled = true;
@@ -40,23 +49,80 @@ export class WebMcpAdapter {
   // --------------------------------------------------------------------------
 
   /**
-   * Check if the browser exposes the WebMCP API (`navigator.modelContext`).
+   * Check if the browser exposes the WebMCP API (`document.modelContext`, or the
+   * legacy `navigator.modelContext` from older polyfills).
    *
    * Safe to call in any environment (SSR, workers, older browsers).
    *
-   * @see https://webmachinelearning.github.io/webmcp/#navigator-extension
+   * @see https://webmachinelearning.github.io/webmcp/
    */
   public static isSupported(): boolean {
+    return WebMcpAdapter.getModelContext() !== undefined;
+  }
+
+  /**
+   * Resolve where to register tools: `window.toolManager` (newer spec, behind
+   * the WebMCPv2 flag in Chrome), then `document.modelContext` (Chrome's
+   * origin trial and current polyfills), then `navigator.modelContext`
+   * (older polyfills).
+   */
+  private static getModelContext(): ModelContext | undefined {
     try {
-      return (
-        typeof navigator !== 'undefined' &&
-        'modelContext' in navigator &&
-        navigator.modelContext != null &&
-        typeof navigator.modelContext.registerTool === 'function'
-      );
+      const tm = (
+        globalThis as {
+          toolManager?: {
+            registerTool: (
+              tool: object,
+              options?: ModelContextRegisterToolOptions,
+            ) => Promise<void>;
+          };
+        }
+      ).toolManager;
+      if (tm && typeof tm.registerTool === 'function') {
+        // ToolManager takes description/inputSchema under naturalLanguageProperties
+        return {
+          registerTool: (tool, options) =>
+            tm.registerTool(
+              {
+                name: tool.name,
+                execute: tool.execute,
+                naturalLanguageProperties: {
+                  description: tool.description,
+                  inputSchema: tool.inputSchema,
+                },
+              },
+              options,
+            ),
+        } as ModelContext;
+      }
     } catch {
-      return false;
+      // fall through to document.modelContext
     }
+
+    try {
+      const fromDocument =
+        typeof document !== 'undefined'
+          ? (document as Document & { modelContext?: ModelContext })
+              .modelContext
+          : undefined;
+      if (typeof fromDocument?.registerTool === 'function') {
+        return fromDocument;
+      }
+    } catch {
+      // fall through to the legacy location
+    }
+
+    try {
+      const fromNavigator =
+        typeof navigator !== 'undefined' ? navigator.modelContext : undefined;
+      if (typeof fromNavigator?.registerTool === 'function') {
+        return fromNavigator;
+      }
+    } catch {
+      // not supported
+    }
+
+    return undefined;
   }
 
   /**
@@ -86,10 +152,10 @@ export class WebMcpAdapter {
   // --------------------------------------------------------------------------
 
   /**
-   * Register a tool with the WebMCP API (`navigator.modelContext.registerTool()`).
+   * Register a tool with the WebMCP API (`document.modelContext.registerTool()`).
    *
    * Silently returns if the API is unavailable or the adapter is disabled.
-   * Per spec, `registerTool()` throws if a tool with the same name already exists,
+   * Per spec, `registerTool()` rejects if a tool with the same name already exists,
    * so we unregister first if needed (idempotent update).
    *
    * @param name         - Tool name
@@ -105,18 +171,19 @@ export class WebMcpAdapter {
     handler: ToolHandler,
     options?: ToolOptions,
   ): void {
-    if (!this.isAvailable()) {
+    const modelContext = this.enabled
+      ? WebMcpAdapter.getModelContext()
+      : undefined;
+    if (!modelContext) {
       return;
     }
 
-    // Per spec, registerTool throws if tool with same name exists — unregister first
+    // Per spec, registerTool rejects if tool with same name exists — unregister first
     if (this.registeredTools.has(name)) {
       this.unregisterTool(name);
     }
 
     try {
-      const modelContext = navigator.modelContext as ModelContext;
-
       // Build the ModelContextTool dictionary per spec §5.2.2
       const tool: ModelContextTool = {
         name,
@@ -130,13 +197,24 @@ export class WebMcpAdapter {
         annotations: this.mapAnnotations(options?.annotations),
       };
 
-      // Synchronous call per spec — returns undefined, throws on error
-      modelContext.registerTool(tool);
-      this.registeredTools.add(name);
+      // Aborting this controller's signal unregisters the tool
+      const controller = new AbortController();
+      const result = modelContext.registerTool(tool, {
+        signal: controller.signal,
+      }) as Promise<void> | undefined;
+      this.registeredTools.set(name, controller);
 
-      logger.log(
-        `[WebMcpAdapter] Registered tool '${name}' via navigator.modelContext`,
-      );
+      // Current spec returns a Promise that rejects on invalid/duplicate tools
+      if (result && typeof result.then === 'function') {
+        result.then(undefined, (error: unknown) => {
+          if (this.registeredTools.get(name) === controller) {
+            this.registeredTools.delete(name);
+          }
+          logger.warn(`[WebMcpAdapter] Failed to register '${name}':`, error);
+        });
+      }
+
+      logger.log(`[WebMcpAdapter] Registered tool '${name}' via WebMCP`);
     } catch (error) {
       // Non-fatal: WebMCP registration is best-effort
       logger.warn(`[WebMcpAdapter] Failed to register '${name}':`, error);
@@ -144,7 +222,7 @@ export class WebMcpAdapter {
   }
 
   /**
-   * Unregister a tool from the WebMCP API (`navigator.modelContext.unregisterTool()`).
+   * Unregister a tool from the WebMCP API by aborting its registration signal.
    *
    * Safe to call even if the tool was never registered via WebMCP.
    *
@@ -152,66 +230,41 @@ export class WebMcpAdapter {
    * @returns `true` if the tool was found and unregistered, `false` otherwise
    */
   public unregisterTool(name: string): boolean {
-    if (!this.registeredTools.has(name)) {
+    const controller = this.registeredTools.get(name);
+    if (!controller) {
       return false;
     }
 
-    try {
-      if (WebMcpAdapter.isSupported()) {
-        const modelContext = navigator.modelContext as ModelContext;
-        // Synchronous call per spec — returns undefined
-        modelContext.unregisterTool(name);
-      }
+    // Remove from local tracking first to avoid stale state
+    this.registeredTools.delete(name);
 
-      this.registeredTools.delete(name);
-      logger.log(
-        `[WebMcpAdapter] Unregistered tool '${name}' from navigator.modelContext`,
-      );
+    try {
+      controller.abort();
+      logger.log(`[WebMcpAdapter] Unregistered tool '${name}' from WebMCP`);
       return true;
     } catch (error) {
       logger.warn(`[WebMcpAdapter] Failed to unregister '${name}':`, error);
-      // Remove from local tracking anyway to avoid stale state
-      this.registeredTools.delete(name);
       return false;
     }
   }
 
   /**
-   * Unregister ALL tools registered via WebMCP.
-   *
-   * Uses `navigator.modelContext.clearContext()` when available (per spec, clears
-   * all tools at once), otherwise falls back to individual unregisterTool calls.
+   * Unregister ALL tools registered via WebMCP by aborting each tool's signal.
    */
   public clearAll(): void {
     if (this.registeredTools.size === 0) return;
 
     logger.log(`[WebMcpAdapter] Clearing ${this.registeredTools.size} tool(s)`);
 
-    try {
-      if (WebMcpAdapter.isSupported()) {
-        const modelContext = navigator.modelContext as ModelContext;
-        // Per spec §5.2: clearContext() unregisters all context (tools)
-        modelContext.clearContext();
-      }
-    } catch (error) {
-      logger.warn(
-        '[WebMcpAdapter] clearContext() failed, falling back to individual unregister:',
-        error,
-      );
-      // Fallback: unregister individually
-      const names = Array.from(this.registeredTools);
-      names.forEach((name) => {
-        try {
-          if (WebMcpAdapter.isSupported()) {
-            (navigator.modelContext as ModelContext).unregisterTool(name);
-          }
-        } catch {
-          // swallow
-        }
-      });
-    }
-
+    const controllers = Array.from(this.registeredTools.values());
     this.registeredTools.clear();
+    controllers.forEach((controller) => {
+      try {
+        controller.abort();
+      } catch {
+        // swallow
+      }
+    });
   }
 
   // --------------------------------------------------------------------------
@@ -229,7 +282,7 @@ export class WebMcpAdapter {
    * Get names of all tools registered via WebMCP.
    */
   public getRegisteredTools(): string[] {
-    return Array.from(this.registeredTools);
+    return Array.from(this.registeredTools.keys());
   }
 
   // --------------------------------------------------------------------------
