@@ -35,7 +35,7 @@
   <!-- WebMCP box -->
   <rect x="26" y="256" width="184" height="50" rx="8" fill="#C0DD97" stroke="#3B6D11" stroke-width="0.5"/>
   <text class="th" x="118" y="277" text-anchor="middle" fill="#27500A">WebMCP</text>
-  <text class="ts" x="118" y="295" text-anchor="middle" fill="#3B6D11">navigator.modelContext</text>
+  <text class="ts" x="118" y="295" text-anchor="middle" fill="#3B6D11">document.modelContext</text>
 
   <!-- WebMCP optional arrow to SharedWorker -->
   <path d="M118 256 Q118 230 182 230" fill="none" stroke="#3B6D11" stroke-width="1" stroke-dasharray="4 3" marker-end="url(#arrow)"/>

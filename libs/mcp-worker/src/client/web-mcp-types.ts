@@ -1,8 +1,9 @@
 /**
  * WebMCP API type definitions
  *
- * These types model the browser API (`navigator.modelContext`)
- * based on the WebMCP specification (webmachinelearning.github.io/webmcp).
+ * These types model the browser API (`document.modelContext`; older polyfills
+ * exposed it as `navigator.modelContext`) based on the WebMCP specification
+ * (webmachinelearning.github.io/webmcp).
  *
  * The API allows web pages to register MCP tools with the browser/user-agent,
  * enabling AI agents, browser's agents, and assistive technologies to discover and
@@ -93,11 +94,21 @@ export interface ModelContextTool {
 /**
  * Options for `provideContext()`.
  *
- * @see https://webmachinelearning.github.io/webmcp/#dictdef-modelcontextoptions
+ * @deprecated `provideContext()` was removed from the WebMCP specification.
  */
 export interface ModelContextOptions {
   /** A list of tools to register with the browser. Each tool name must be unique. */
   tools?: ModelContextTool[];
+}
+
+/**
+ * Options for `registerTool()`.
+ *
+ * @see https://webmachinelearning.github.io/webmcp/
+ */
+export interface ModelContextRegisterToolOptions {
+  /** Aborting this signal unregisters the tool. */
+  signal?: AbortSignal;
 }
 
 // --------------------------------------------------------------------------
@@ -108,46 +119,54 @@ export interface ModelContextOptions {
  * The `ModelContext` interface provides methods for web applications to register
  * and manage tools that can be invoked by agents.
  *
- * Accessed via `navigator.modelContext`.
+ * Accessed via `document.modelContext` (older polyfills: `navigator.modelContext`).
  *
- * @see https://webmachinelearning.github.io/webmcp/#model-context-container
+ * @see https://webmachinelearning.github.io/webmcp/
  */
 export interface ModelContext {
   /**
-   * Registers the provided context (tools) with the browser.
-   * Clears any pre-existing tools and other context before registering the new ones.
-   */
-  provideContext(options?: ModelContextOptions): void;
-
-  /**
-   * Unregisters all context (tools) with the browser.
-   */
-  clearContext(): void;
-
-  /**
    * Registers a single tool without clearing the existing set of tools.
-   * Throws an error if a tool with the same name already exists,
-   * or if the inputSchema is invalid.
+   * Rejects if a tool with the same name already exists, or if the
+   * inputSchema is invalid (older implementations return `undefined` and throw).
+   * Aborting `options.signal` unregisters the tool.
    */
-  registerTool(tool: ModelContextTool): void;
+  registerTool(
+    tool: ModelContextTool,
+    options?: ModelContextRegisterToolOptions,
+  ): Promise<void> | void;
 
   /**
-   * Removes the tool with the specified name from the registered set.
+   * @deprecated Removed from the WebMCP specification and not exposed by
+   * current browsers. Abort the `signal` passed to `registerTool()` instead.
    */
-  unregisterTool(name: string): void;
+  provideContext?(options?: ModelContextOptions): void;
+
+  /**
+   * @deprecated Removed from the WebMCP specification and not exposed by
+   * current browsers. Abort the `signal` passed to `registerTool()` instead.
+   */
+  clearContext?(): void;
+
+  /**
+   * @deprecated Removed from the WebMCP specification and not exposed by
+   * current browsers. Abort the `signal` passed to `registerTool()` instead.
+   */
+  unregisterTool?(name: string): void;
 }
 
 // --------------------------------------------------------------------------
-// §5.1 Extensions to the Navigator Interface
+// Legacy Navigator extension
 // --------------------------------------------------------------------------
+// The spec now exposes `document.modelContext`. `navigator.modelContext` is kept
+// for older polyfills. `Document` is intentionally not augmented here, to avoid
+// conflicting with other WebMCP type packages that declare it.
 
 declare global {
   interface Navigator {
     /**
-     * WebMCP API — available when the browser supports the WebMCP specification.
+     * Legacy WebMCP location used by older polyfills. Current browsers expose
+     * `document.modelContext` instead.
      * Use `WebMcpAdapter.isSupported()` for safe feature detection.
-     *
-     * @see https://webmachinelearning.github.io/webmcp/#navigator-extension
      */
     readonly modelContext?: ModelContext;
   }

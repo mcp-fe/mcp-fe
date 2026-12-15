@@ -11,6 +11,7 @@ export type {
   ModelContext,
   ModelContextTool,
   ModelContextOptions,
+  ModelContextRegisterToolOptions,
   ModelContextClient,
   ToolExecuteCallback,
   UserInteractionCallback,
